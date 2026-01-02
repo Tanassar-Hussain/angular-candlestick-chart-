@@ -12,6 +12,65 @@ import {
   getSupportedIndicators,
 } from 'klinecharts';
 
+// Type definitions for chart data structures
+interface CandleData {
+  timestamp: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
+
+interface ExtendedCandleData extends CandleData {
+  dataIndex: number;
+  priceRange: string;
+  bodySize: string;
+  isGreen: boolean;
+}
+
+interface CrosshairData {
+  dataIndex: number;
+  kLineData: CandleData;
+  timestamp: number;
+  isValid: boolean;
+}
+
+interface MousePosition {
+  x: number;
+  y: number;
+}
+
+interface ConvertResult {
+  dataIndex?: number;
+  value?: number;
+}
+
+interface ChartInstance {
+  createIndicator(name: string, isStack?: boolean, options?: any): void;
+  setSymbol(symbol: { ticker: string }): void;
+  setPeriod(period: { span: number; type: string }): void;
+  subscribeAction(action: string, callback: (data: any) => void): void;
+  getDataList(): CandleData[];
+  updateData(data: CandleData): void;
+  convertFromPixel(point: { x: number; y: number }, options: { paneId: string }): ConvertResult;
+  getVisibleRange(): { from: number; to: number } | null;
+}
+
+interface DebugChart {
+  chart: () => ChartInstance | null;
+  showTestModal: () => void;
+  chartElement: () => HTMLElement | null;
+  clickedData: () => ExtendedCandleData | null;
+  showModal: () => boolean;
+}
+
+declare global {
+  interface Window {
+    debugChart?: DebugChart;
+  }
+}
+
 @Component({
   selector: 'app-root',
   templateUrl: './app.component.html',
@@ -20,23 +79,23 @@ import {
 export class AppComponent implements AfterViewInit, OnDestroy {
   @ViewChild('chartContainer', { static: true }) chartContainer!: ElementRef;
 
-  private chart: any;
-  private intervalId: any;
+  private chart: ChartInstance | null = null;
+  private intervalId: ReturnType<typeof setInterval> | null = null;
   supports = getSupportedIndicators();
   currentPrice: number = 0;
   isRealTimeActive: boolean = false;
   updateInterval: number = 500;
-  clickedCandleData: any = null;
+  clickedCandleData: ExtendedCandleData | null = null;
   showCandleDetails: boolean = false;
 
-  lastCrosshairData: any = null;
+  lastCrosshairData: CrosshairData | null = null;
 
-  lastMousePosition: any = null;
+  lastMousePosition: MousePosition | null = null;
 
   showTradingInterface: boolean = false;
   tradingAction: 'buy' | 'sell' = 'buy';
   tradingMessage: string = '';
-  selectedStock: any = null;
+  selectedStock: CandleData | null = null;
 
   ngOnInit(): void {
     console.log(this.supports);
@@ -49,7 +108,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     this.initChart();
     this.setupRealTimeUpdates();
 
-    (window as any).debugChart = {
+    window.debugChart = {
       chart: () => this.chart,
       showTestModal: () => this.showTestCandle(),
       chartElement: () => document.getElementById('k-line-chart'),
@@ -85,8 +144,9 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  onUpdateIntervalChange(event: any): void {
-    const newInterval = parseInt(event.target.value);
+  onUpdateIntervalChange(event: Event): void {
+    const target = event.target as HTMLInputElement;
+    const newInterval = parseInt(target.value);
     this.updateInterval = newInterval;
 
     if (this.isRealTimeActive) {
@@ -155,7 +215,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   }
 
   private initChart(): void {
-    this.chart = init('k-line-chart');
+    this.chart = init('k-line-chart') as ChartInstance;
     this.chart.createIndicator('MA', false, { id: 'candle_pane' });
     this.chart.createIndicator('VOL');
     this.chart.setSymbol({ ticker: 'TestSymbol' });
@@ -215,8 +275,13 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     //   console.log('Event:', event);
     // });
 
+    if (!this.chart) {
+      console.error('Chart not initialized');
+      return;
+    }
+
     try {
-      this.chart.subscribeAction('onCrosshairChange', (data: any) => {
+      this.chart.subscribeAction('onCrosshairChange', (data: Partial<CrosshairData>) => {
         if (data && data.dataIndex !== undefined && data.kLineData) {
           this.lastCrosshairData = {
             dataIndex: data.dataIndex,
@@ -241,6 +306,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
   private showTestCandle(): void {
     console.log('Showing test candle');
 
+    if (!this.chart) {
+      console.log('Chart not initialized');
+      return;
+    }
+
     const chartData = this.chart.getDataList();
     console.log('Chart data available:', chartData ? chartData.length : 'none');
 
@@ -250,7 +320,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
       console.log('Using last candle:', lastCandle);
       this.onCandleClick(lastCandle, lastIndex);
     } else {
-      const dummyCandle = {
+      const dummyCandle: CandleData = {
         timestamp: Date.now(),
         open: 100,
         high: 110,
@@ -263,10 +333,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  private onCandleClick(candleData: any, dataIndex: number): void {
+  private onCandleClick(candleData: CandleData | null, dataIndex: number): void {
     console.log('Candle clicked:', candleData, 'Index:', dataIndex);
 
-    if (!candleData && dataIndex !== undefined) {
+    if (!candleData && dataIndex !== undefined && this.chart) {
       const chartData = this.chart.getDataList();
       if (chartData && chartData[dataIndex]) {
         candleData = chartData[dataIndex];
@@ -290,7 +360,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     console.log('Modal should show with data:', this.clickedCandleData);
   }
 
-  getCandleAtIndex(index: number): any {
+  getCandleAtIndex(index: number): CandleData | null {
+    if (!this.chart) {
+      return null;
+    }
     const chartData = this.chart.getDataList();
     if (chartData && chartData[index]) {
       return chartData[index];
@@ -300,6 +373,10 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   testCandleClick(): void {
     console.log('=== TEST CANDLE CLICK ===');
+    if (!this.chart) {
+      console.log('Chart not initialized');
+      return;
+    }
     const chartData = this.chart.getDataList();
     if (chartData && chartData.length > 0) {
       const lastIndex = chartData.length - 1;
@@ -312,7 +389,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   forceShowModal(): void {
     console.log('=== FORCE SHOW MODAL ===');
-    const dummyCandle = {
+    const dummyCandle: CandleData = {
       timestamp: Date.now(),
       open: 100,
       high: 110,
@@ -343,6 +420,11 @@ export class AppComponent implements AfterViewInit, OnDestroy {
 
   private getCanleDataFromClick(event: MouseEvent): void {
     console.log('=== GETTING CANDLE DATA FROM CLICK ===');
+
+    if (!this.chart) {
+      console.log('Chart not initialized');
+      return;
+    }
 
     const chartData = this.chart.getDataList();
     console.log(
@@ -434,7 +516,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     }
   }
 
-  private isClickOnCandle(x: number, y: number, convertResult: any): boolean {
+  private isClickOnCandle(x: number, y: number, convertResult: ConvertResult): boolean {
     return convertResult && convertResult.dataIndex !== undefined;
   }
 
@@ -473,7 +555,7 @@ export class AppComponent implements AfterViewInit, OnDestroy {
     const newPrice = lastPrice + priceChange;
     const volume = Math.floor(Math.random() * 30000) + 20000;
 
-    const newCandle = {
+    const newCandle: CandleData = {
       timestamp: currentTime,
       open: lastPrice + (Math.random() * 20 - 10),
       high: Math.max(lastPrice, newPrice) + Math.random() * 10,
